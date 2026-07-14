@@ -1,7 +1,4 @@
 .env
+temp_dubbing/
 __pycache__/
-*.wav
-*.mp3
-*.txt
-Agent_dubbed_*.mp4
-extracted_audio/
+*_dubbed.mp4

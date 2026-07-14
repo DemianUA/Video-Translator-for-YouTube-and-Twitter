@@ -1,0 +1,5 @@
+google-genai
+edge-tts
+imageio-ffmpeg
+python-dotenv
+yt-dlp
