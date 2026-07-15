@@ -179,6 +179,7 @@ def generate_edge_tts(text, output_wav_path):
 def main():
     print("=" * 60)
     print("  AUTO VIDEO DUBBER (English -> Ukrainian)")
+    print("  Created by DemianUA | TG: https://t.me/CryptoTravelsWithDmytro")
     print("=" * 60)
     
     if len(sys.argv) > 1:

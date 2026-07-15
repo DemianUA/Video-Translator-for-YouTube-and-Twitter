@@ -1,4 +1,5 @@
 # Auto Video Dubber (English -> Ukrainian)
+*Created by DemianUA | Telegram: [@CryptoTravelsWithDmytro](https://t.me/CryptoTravelsWithDmytro)*
 
 Скрипт для автоматичного перекладу та озвучення англомовних відео українською мовою за допомогою ШІ.
 

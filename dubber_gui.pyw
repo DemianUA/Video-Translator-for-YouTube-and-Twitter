@@ -22,12 +22,16 @@ class DubberApp:
         self.root.resizable(False, False)
 
         # --- Title ---
-        tk.Label(root, text="Auto Video Dubber",
-                 font=("Segoe UI", 18, "bold"), fg="#cdd6f4",
-                 bg="#1e1e2e").pack(pady=(18, 2))
-        tk.Label(root, text="English -> Ukrainian",
-                 font=("Segoe UI", 10), fg="#6c7086",
-                 bg="#1e1e2e").pack(pady=(0, 12))
+        tk.Label(root, text="Auto Video Dubber", font=("Inter", 20, "bold"),
+                 fg="#cdd6f4", bg="#1e1e2e").pack(pady=(20, 5))
+        tk.Label(root, text="English -> Ukrainian", font=("Inter", 10),
+                 fg="#9399b2", bg="#1e1e2e").pack(pady=(0, 5))
+        
+        # Attribution
+        attr_label = tk.Label(root, text="Created by DemianUA | TG: t.me/CryptoTravelsWithDmytro", 
+                              font=("Inter", 9, "italic"), fg="#89b4fa", bg="#1e1e2e", cursor="hand2")
+        attr_label.pack(pady=(0, 20))
+        attr_label.bind("<Button-1>", lambda e: __import__("webbrowser").open_new("https://t.me/CryptoTravelsWithDmytro"))
 
         # --- Input frame ---
         frame = tk.Frame(root, bg="#1e1e2e")
