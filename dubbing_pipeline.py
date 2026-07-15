@@ -5,14 +5,22 @@ Supports local files and YouTube URLs.
 """
 
 import os
+import sys
 import re
 import glob
 import subprocess
 import wave
 import time
+import shutil
 
 from dotenv import load_dotenv
 load_dotenv()
+
+def run_cmd(*args, **kwargs):
+    """Wrapper to run subprocesses without opening black console windows on Windows."""
+    if os.name == 'nt':
+        kwargs.setdefault('creationflags', subprocess.CREATE_NO_WINDOW)
+    return subprocess.run(*args, **kwargs)
 
 from google import genai
 from google.genai import types
@@ -27,28 +35,35 @@ SAMPLE_RATE = 44100
 CHUNK_TIME_SEC = 600  # 10 minutes
 
 
-def is_youtube_url(path):
-    """Check if the given string is a YouTube URL."""
+def is_web_url(path):
+    """Check if the given string is a supported web URL (YouTube, Twitter/X)."""
     return bool(re.match(
-        r'(https?://)?(www\.)?(youtube\.com|youtu\.be)/.+', path
+        r'(https?://)?(www\.)?(youtube\.com|youtu\.be|twitter\.com|x\.com)/.+', path
     ))
 
 
-def download_youtube(url):
-    """Download YouTube video using yt-dlp. Returns path to downloaded file."""
-    output_template = os.path.join(PROJECT_DIR, "%(title)s.%(ext)s")
+def download_video(url):
+    """Download web video using yt-dlp. Returns path to downloaded file."""
+    output_template = os.path.join(PROJECT_DIR, "%(id)s.%(ext)s")
+
+    print("  Downloading video...")
+    print("  URL: " + url)
     
-    print("  Downloading YouTube video...")
-    result = subprocess.run([
-        "yt-dlp",
-        "-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+    # We use run_cmd so it doesn't pop up a window, but we still need the output
+    result = run_cmd([
+        sys.executable, "-m", "yt_dlp",
+        "--ffmpeg-location", ffmpeg_exe,
+        "-f", "bestvideo[vcodec^=avc]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best",
         "--merge-output-format", "mp4",
         "-o", output_template,
         "--print", "after_move:filepath",
-        "--no-playlist",
         url
     ], capture_output=True, text=True, check=True)
-    
+
+    if result.returncode != 0:
+        print(f"  yt-dlp error:\n{result.stderr}")
+        raise RuntimeError(f"yt-dlp failed: {result.stderr}")
+
     downloaded_path = result.stdout.strip().split('\n')[-1]
     print(f"  Downloaded: {downloaded_path}")
     return downloaded_path
@@ -57,7 +72,7 @@ def download_youtube(url):
 def get_duration(filepath):
     """Get audio duration via ffmpeg."""
     tmp = filepath + ".dur.wav"
-    subprocess.run([ffmpeg_exe, "-y", "-i", filepath, "-ar", "8000",
+    run_cmd([ffmpeg_exe, "-y", "-i", filepath, "-ar", "8000",
                     "-ac", "1", "-sample_fmt", "s16", tmp],
                    capture_output=True)
     with wave.open(tmp, 'r') as wf:
@@ -79,20 +94,22 @@ def apply_atempo(input_file, output_file, speed_factor):
     filters.append(f"atempo={remaining:.4f}")
     filter_str = ",".join(filters)
 
-    subprocess.run([ffmpeg_exe, "-y", "-i", input_file,
-                    "-filter:a", filter_str,
-                    "-ar", str(SAMPLE_RATE), "-ac", "1",
-                    "-sample_fmt", "s16", output_file],
-                   capture_output=True, check=True)
+    run_cmd([
+        ffmpeg_exe, "-y", "-i", input_file,
+        "-filter:a", filter_str,
+        "-ar", str(SAMPLE_RATE), "-ac", "1",
+        "-sample_fmt", "s16", output_file
+    ], capture_output=True, check=True)
 
 
 def pad_audio(input_file, output_file, target_duration):
     """Pad audio with silence to exactly target_duration."""
-    subprocess.run([ffmpeg_exe, "-y", "-i", input_file,
-                    "-filter_complex", f"apad,atrim=0:{target_duration}",
-                    "-ar", str(SAMPLE_RATE), "-ac", "1",
-                    "-sample_fmt", "s16", output_file],
-                   capture_output=True, check=True)
+    run_cmd([
+        ffmpeg_exe, "-y", "-i", input_file,
+        "-filter_complex", f"apad,atrim=0:{target_duration}",
+        "-ar", str(SAMPLE_RATE), "-ac", "1",
+        "-sample_fmt", "s16", output_file
+    ], capture_output=True, check=True)
 
 
 def generate_edge_tts(text, output_wav_path):
@@ -125,7 +142,7 @@ def generate_edge_tts(text, output_wav_path):
         with open(text_file, "w", encoding="utf-8") as f:
             f.write(chunk_text)
 
-        subprocess.run([
+        run_cmd([
             "edge-tts",
             "--voice", "uk-UA-OstapNeural",
             "--file", text_file,
@@ -163,16 +180,22 @@ def main():
     print("=" * 60)
     print("  AUTO VIDEO DUBBER (English -> Ukrainian)")
     print("=" * 60)
-    user_input = input("\nPath to local video file OR YouTube URL:\n> ").strip().strip('"')
+    
+    if len(sys.argv) > 1:
+        user_input = sys.argv[1].strip()
+        print(f"\nSource: {user_input}")
+    else:
+        user_input = input("\nPath to local video file OR YouTube URL:\n> ").strip().strip('"')
 
     if not user_input:
         print("Error: nothing entered.")
         return
 
     # --- Determine source ---
-    if is_youtube_url(user_input):
-        print("\n[YouTube detected]")
-        video_file = download_youtube(user_input)
+    is_web = is_web_url(user_input)
+    if is_web:
+        print("\n[Web URL detected]", flush=True)
+        video_file = download_video(user_input)
     else:
         video_file = user_input
         if not os.path.isfile(video_file):
@@ -189,16 +212,16 @@ def main():
 
     # --- Pipeline ---
     print("\n" + "=" * 60)
-    print("1: Extracting audio...")
-    subprocess.run([ffmpeg_exe, "-y", "-i", video_file,
+    print("1: Extracting audio...", flush=True)
+    run_cmd([ffmpeg_exe, "-y", "-i", video_file,
                     "-ar", str(SAMPLE_RATE), "-ac", "1",
                     "-sample_fmt", "s16", extracted_audio], check=True)
 
-    print("2: Segmenting audio into 10-minute chunks...")
+    print("2: Segmenting audio into 10-minute chunks...", flush=True)
     for f in glob.glob(os.path.join(TEMP_DIR, "chunk_orig_*.wav")):
         os.remove(f)
 
-    subprocess.run([ffmpeg_exe, "-y", "-i", extracted_audio,
+    run_cmd([ffmpeg_exe, "-y", "-i", extracted_audio,
                     "-f", "segment", "-segment_time", str(CHUNK_TIME_SEC),
                     "-c", "copy",
                     os.path.join(TEMP_DIR, "chunk_orig_%03d.wav")], check=True)
@@ -215,14 +238,14 @@ def main():
         chunk_dur = get_duration(chunk_file)
         print(f"  Duration: {chunk_dur:.1f}s")
 
-        print("  Uploading to Gemini...")
+        print("  Uploading to Gemini...", flush=True)
         uploaded_file = client.files.upload(file=chunk_file)
 
-        print("  Translating...")
-        prompt = """Prosluhaj ce audio. Pereklady joho na ukrainsku movu.
-Poverny LYSHE ukrainskyj pereklad jak sutsilnyj tekst.
-Zroby MAKSYMALNO TOCHNYJ, DOSLIVNYJ TA POVNYJ pereklad usjoho, scho hovorytysja. Ne skorochuj i ne propuskaj detali.
-Ne dodavaj poznachok chy tajmkodiv. Poverny tilky chystyj tekst perekladu."""
+        print("  Translating...", flush=True)
+        prompt = """Прослухай це аудіо. Переклади його на українську мову.
+Поверни ЛИШЕ український переклад (кирилицею) як суцільний текст.
+Зроби МАКСИМАЛЬНО ТОЧНИЙ, ДОСЛІВНИЙ ТА ПОВНИЙ переклад усього, що говориться. Не скорочуй і не пропускай деталі.
+Не додавай позначок чи таймкодів. Поверни тільки чистий текст перекладу."""
 
         try:
             response = client.models.generate_content(
@@ -238,7 +261,7 @@ Ne dodavaj poznachok chy tajmkodiv. Poverny tilky chystyj tekst perekladu."""
 
         client.files.delete(name=uploaded_file.name)
 
-        print("  Generating TTS...")
+        print("  Generating TTS...", flush=True)
         tts_wav = os.path.join(TEMP_DIR, f"chunk_tts_{i}.wav")
         generate_edge_tts(text, tts_wav)
 
@@ -265,12 +288,12 @@ Ne dodavaj poznachok chy tajmkodiv. Poverny tilky chystyj tekst perekladu."""
         for c in adjusted_tts_chunks:
             f.write(f"file '{os.path.basename(c)}'\n")
 
-    subprocess.run([ffmpeg_exe, "-y", "-f", "concat", "-safe", "0",
+    run_cmd([ffmpeg_exe, "-y", "-f", "concat", "-safe", "0",
                     "-i", concat_list, "-c", "copy", full_tts_track],
                    cwd=TEMP_DIR, capture_output=True, check=True)
 
-    print("5: Mixing with original audio (15%)...")
-    subprocess.run([
+    print("5: Mixing with original audio (15%)...", flush=True)
+    run_cmd([
         ffmpeg_exe, "-y",
         "-i", extracted_audio,
         "-i", full_tts_track,
@@ -281,8 +304,8 @@ Ne dodavaj poznachok chy tajmkodiv. Poverny tilky chystyj tekst perekladu."""
         final_audio
     ], check=True)
 
-    print("6: Merging with video...")
-    subprocess.run([
+    print("6: Merging with video...", flush=True)
+    run_cmd([
         ffmpeg_exe, "-y",
         "-i", video_file,
         "-i", final_audio,
@@ -292,8 +315,21 @@ Ne dodavaj poznachok chy tajmkodiv. Poverny tilky chystyj tekst perekladu."""
         final_video
     ], check=True)
 
+    print("7: Cleaning up temporary files...", flush=True)
+    if os.path.exists(TEMP_DIR):
+        try:
+            shutil.rmtree(TEMP_DIR, ignore_errors=True)
+        except:
+            pass
+            
+    if is_web and os.path.exists(video_file):
+        try:
+            os.remove(video_file)
+        except:
+            pass
+
     print("=" * 60)
-    print(f"DONE! Saved: {final_video}")
+    print(f"DONE! Saved: {final_video}", flush=True)
 
 
 if __name__ == "__main__":
